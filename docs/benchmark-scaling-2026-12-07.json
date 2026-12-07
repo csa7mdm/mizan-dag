@@ -1,0 +1,304 @@
+{
+  "benchmark_id": "MIZAN-BENCH-2026-12-07-FULL-PORTFOLIO-SCALING",
+  "generated_at": "2026-12-07T16:58:00+02:00",
+  "binary": {
+    "name": "mizan-dag",
+    "size_kb": 264.0,
+    "external_crates": 0,
+    "unsafe_code": "forbid"
+  },
+  "scaling_benchmarks": [
+    {
+      "scenario": "6-Repo Flagship (10 tasks)",
+      "tasks": 10,
+      "trials": 5000,
+      "runtime_ms": 126.64,
+      "trials_per_sec": 39482,
+      "conflicts_merged": 5,
+      "waves": 3,
+      "verdict": "MIZAN_DAG_WINS",
+      "single_tok_p50": 24332,
+      "swarm_tok_p50": 100736,
+      "mizan_tok_p50": 1250,
+      "savings_vs_single_pct": 94.9,
+      "savings_vs_swarm_pct": 98.8,
+      "swarm_lock_wait_s": 125.3,
+      "mizan_lock_wait_s": 0.0,
+      "swarm_retry_pct": 100.0,
+      "mizan_retry_pct": 24.7,
+      "wall_single_s": 1346.3,
+      "wall_mizan_s": 1243.5
+    },
+    {
+      "scenario": "Full 18-Repo Portfolio (22 tasks)",
+      "tasks": 22,
+      "trials": 5000,
+      "runtime_ms": 81.78,
+      "trials_per_sec": 61140,
+      "conflicts_merged": 2,
+      "waves": 5,
+      "verdict": "MIZAN_DAG_WINS",
+      "single_tok_p50": 52945,
+      "swarm_tok_p50": 206290,
+      "mizan_tok_p50": 16704,
+      "savings_vs_single_pct": 68.5,
+      "savings_vs_swarm_pct": 91.9,
+      "swarm_lock_wait_s": 50.1,
+      "mizan_lock_wait_s": 0.0,
+      "swarm_retry_pct": 100.0,
+      "mizan_retry_pct": 95.1,
+      "wall_single_s": 2891.0,
+      "wall_mizan_s": 1170.2
+    },
+    {
+      "scenario": "Full 18-Repo Portfolio (22 tasks, 25k stress)",
+      "tasks": 22,
+      "trials": 25000,
+      "runtime_ms": 62.3,
+      "trials_per_sec": 401284,
+      "conflicts_merged": 2,
+      "waves": 5,
+      "verdict": "MIZAN_DAG_WINS",
+      "single_tok_p50": 52970,
+      "swarm_tok_p50": 206732,
+      "mizan_tok_p50": 16710,
+      "savings_vs_single_pct": 68.5,
+      "savings_vs_swarm_pct": 91.9,
+      "swarm_lock_wait_s": 49.9,
+      "mizan_lock_wait_s": 0.0,
+      "swarm_retry_pct": 100.0,
+      "mizan_retry_pct": 94.8,
+      "wall_single_s": 2891.6,
+      "wall_mizan_s": 1169.4
+    },
+    {
+      "scenario": "Enterprise Multi-Squad + GPU (40 tasks)",
+      "tasks": 40,
+      "trials": 5000,
+      "runtime_ms": 71.1,
+      "trials_per_sec": 70323,
+      "conflicts_merged": 3,
+      "waves": 5,
+      "verdict": "MIZAN_DAG_WINS",
+      "single_tok_p50": 111136,
+      "swarm_tok_p50": 378308,
+      "mizan_tok_p50": 31673,
+      "savings_vs_single_pct": 71.5,
+      "savings_vs_swarm_pct": 91.6,
+      "swarm_lock_wait_s": 75.1,
+      "mizan_lock_wait_s": 0.0,
+      "swarm_retry_pct": 100.0,
+      "mizan_retry_pct": 99.9,
+      "wall_single_s": 5357.4,
+      "wall_mizan_s": 1217.3
+    },
+    {
+      "scenario": "Enterprise Multi-Squad + GPU (40 tasks, 25k stress)",
+      "tasks": 40,
+      "trials": 25000,
+      "runtime_ms": 58.77,
+      "trials_per_sec": 425387,
+      "conflicts_merged": 3,
+      "waves": 5,
+      "verdict": "MIZAN_DAG_WINS",
+      "single_tok_p50": 110863,
+      "swarm_tok_p50": 378583,
+      "mizan_tok_p50": 31675,
+      "savings_vs_single_pct": 71.4,
+      "savings_vs_swarm_pct": 91.6,
+      "swarm_lock_wait_s": 75.0,
+      "mizan_lock_wait_s": 0.0,
+      "swarm_retry_pct": 100.0,
+      "mizan_retry_pct": 99.9,
+      "wall_single_s": 5340.2,
+      "wall_mizan_s": 1218.3
+    }
+  ],
+  "portfolio_truth_metrics": {
+    "active_repos_now": 17,
+    "skeletons_to_archive": [
+      "NexusBank",
+      "opentelemetry-dotnet-observability",
+      "orderhub-confirm-order",
+      "orderhub-order-processing"
+    ],
+    "avg_truth_before": 65.2,
+    "avg_truth_after_prune": 76.8,
+    "avg_truth_after_polish": 86.7
+  },
+  "repo_verdicts": {
+    "maqam-pulse": {
+      "tier": "Tier 1: Core Flagship",
+      "action": "KEEP_PEAK_UPGRADE",
+      "plan": "Move contents:write to job-level in release.yml (Token-Perm 0->10) + SLSA tag -> ~7.4/10",
+      "truth_100": 80,
+      "code_kb": 516.7,
+      "tests": 1
+    },
+    "a2a-gateway": {
+      "tier": "Tier 1: Core Flagship",
+      "action": "KEEP_PEAK_UPGRADE",
+      "plan": "cargo update (2 CVEs) + tag v0.2.1 (SLSA Signed-Releases 0->10) + ClusterFuzzLite -> ~7.8->8.8/10",
+      "truth_100": 77,
+      "code_kb": 53.0,
+      "tests": 1
+    },
+    "mizan": {
+      "tier": "Tier 1: Core Flagship",
+      "action": "KEEP_PEAK_UPGRADE",
+      "plan": "Add https link in SECURITY.md (4->10) + pin Dockerfile node:24-alpine@sha256 (7->10) -> ~7.5->8.5/10",
+      "truth_100": 95,
+      "code_kb": 585.0,
+      "tests": 4
+    },
+    "DotNetDevMCP": {
+      "tier": "Tier 1: Core Flagship",
+      "action": "KEEP_PEAK_UPGRADE",
+      "plan": "Keep name/ID (1,564 NuGet + OIDC + MCP Registry lock); sharpen subtitle; ship v0.4 + packages.lock.json + SLSA tag -> ~8.5/10 OpenSSF",
+      "truth_100": 100,
+      "code_kb": 1139.4,
+      "tests": 38
+    },
+    "maqam-proof": {
+      "tier": "Tier 1: Core Flagship",
+      "action": "KEEP_PEAK_UPGRADE",
+      "plan": "cargo update (6 CVEs) + first SLSA tag + ClusterFuzzLite -> ~7.6->8.8/10",
+      "truth_100": 100,
+      "code_kb": 304.7,
+      "tests": 10
+    },
+    "csa7mdm": {
+      "tier": "Tier 3: Profile README Repo",
+      "action": "KEEP_ACTIVE",
+      "plan": "GitHub Profile README (already refreshed today!)",
+      "truth_100": 0,
+      "code_kb": 0.0,
+      "tests": 0
+    },
+    "langextract-core": {
+      "tier": "Tier 1: Core Flagship",
+      "action": "KEEP_PEAK_UPGRADE",
+      "plan": "Frozen Tue Dec 8 launch; Wed Dec 9 apply Day-Zero 20/10 + PyPI OIDC Trusted Publisher",
+      "truth_100": 92,
+      "code_kb": 67.1,
+      "tests": 4
+    },
+    "ai-os-notes": {
+      "tier": "Tier 3: Companion Data Repo",
+      "action": "KEEP_COMPANION",
+      "plan": "Companion Python data/scripts for 'Building ai-os' articles — add clear 'Companion Data Repo' badge so visitors don't expect a product",
+      "truth_100": 37,
+      "code_kb": 11.0,
+      "tests": 0
+    },
+    "moodform": {
+      "tier": "Tier 3: Brand Landing Site",
+      "action": "KEEP_COMPANION",
+      "plan": "GitHub Pages site for @MOODFORMsound YouTube — keep live cleanly",
+      "truth_100": 34,
+      "code_kb": 3.9,
+      "tests": 0
+    },
+    "printplatform": {
+      "tier": "Tier 2: Verified Hidden Gem",
+      "action": "EXPLOIT_LIGHT_POLISH",
+      "plan": "REAL 1.09 MB ASP.NET Core 10 modular monolith (356 C# files, 18 tests) — add CI workflow + topics + architecture diagram (strong MENA SaaS/Architect proof)",
+      "truth_100": 79,
+      "code_kb": 1087.7,
+      "tests": 18
+    },
+    "GymBrain": {
+      "tier": "Tier 2: Verified Hidden Gem",
+      "action": "EXPLOIT_LIGHT_POLISH",
+      "plan": "REAL 1.47 MB .NET 9 + React app with 19 tests & GREEN CI! Fix .gitattributes so GitHub shows C#/TypeScript instead of HTML + add Scorecard + Demo screenshots",
+      "truth_100": 100,
+      "code_kb": 1469.3,
+      "tests": 19
+    },
+    "orderhub-confirm-order": {
+      "tier": "Tier 4: Partial Stub / Dilutes Focus",
+      "action": "ARCHIVE",
+      "plan": "Tiny 2-file stub (5.7 KB, 0 tests, 0 CI) — dilutes ★/repo & credibility; archive cleanly",
+      "truth_100": 25,
+      "code_kb": 5.7,
+      "tests": 0
+    },
+    "orderhub-order-processing": {
+      "tier": "Tier 4: Partial Stub / Dilutes Focus",
+      "action": "ARCHIVE_OR_MERGE",
+      "plan": "Small isolated demo (9 files, 26 KB, 0 CI, 0★) — archive or merge into aspire-baseline to reduce repo sprawl",
+      "truth_100": 59,
+      "code_kb": 26.4,
+      "tests": 2
+    },
+    "NexusBank": {
+      "tier": "Tier 4: Empty Shell (0 Code!)",
+      "action": "ARCHIVE_IMMEDIATELY",
+      "plan": "0 code files (0.0 KB!) claiming 'digital banking platform' — #1 credibility risk if clicked by CTO/recruiter; archive immediately",
+      "truth_100": 0,
+      "code_kb": 0.0,
+      "tests": 0
+    },
+    "AutoMender": {
+      "tier": "Tier 2: Verified Hidden Gem",
+      "action": "EXPLOIT_OR_POSITION",
+      "plan": "REAL 2.38 MB Semantic Kernel + Roslyn self-healing .NET agent (42 C# files, 2 tests) — add CI + benchmark proof OR cross-link as DotNetDevMCP companion",
+      "truth_100": 73,
+      "code_kb": 2383.8,
+      "tests": 2
+    },
+    "opentelemetry-dotnet-observability": {
+      "tier": "Tier 4: Superseded Skeleton",
+      "action": "ARCHIVE_REPLACE",
+      "plan": "Only 3 tiny files (7.8 KB, 0 tests) claiming 'Production-ready' — superseded by real 26/26-tested Shared.Observability! Archive & redirect",
+      "truth_100": 26,
+      "code_kb": 7.8,
+      "tests": 0
+    },
+    "aspire-baseline": {
+      "tier": "Tier 2: Verified Hidden Gem",
+      "action": "KEEP_AS_TEMPLATE",
+      "plan": "REAL .NET Aspire microservices baseline (33 files, 1 test) — add CI + cross-link Shared.Observability",
+      "truth_100": 60,
+      "code_kb": 2431.7,
+      "tests": 1
+    },
+    "performance-poc": {
+      "tier": "Tier 2: Verified Hidden Gem",
+      "action": "KEEP_AS_BENCHMARK",
+      "plan": "REAL PostgreSQL vs RabbitMQ queuing benchmark (12 C# files, 3 tests) — add CI + results table at top of README (great Architect interview proof)",
+      "truth_100": 72,
+      "code_kb": 22.4,
+      "tests": 3
+    }
+  },
+  "des_5000_portfolio_policies": [
+    {
+      "policy": "X0: Leave All 18 Repos As-Is (Skeletons Exposed)",
+      "avg_truth_score": 65.2,
+      "effective_wip": 6,
+      "stars_1y_p50": 241,
+      "stars_1y_p90": 318,
+      "leads_1y_p50": 19.9,
+      "survival_1y_pct": 73.4
+    },
+    {
+      "policy": "X1: Try to Polish ALL 18 Repos (WIP Explosion Trap)",
+      "avg_truth_score": 85.0,
+      "effective_wip": 14,
+      "stars_1y_p50": 181,
+      "stars_1y_p90": 283,
+      "leads_1y_p50": 14.3,
+      "survival_1y_pct": 43.0
+    },
+    {
+      "policy": "X2: OPTIMAL (Archive 4 Skeletons + Peak-Exploit Top 6 + Light-Polish 4 Gems + Extract mizan-dag/verify)",
+      "avg_truth_score": 86.7,
+      "effective_wip": 3,
+      "stars_1y_p50": 1154,
+      "stars_1y_p90": 1228,
+      "leads_1y_p50": 71.5,
+      "survival_1y_pct": 92.9
+    }
+  ]
+}
