@@ -16,6 +16,7 @@ jobs:
   analysis:
     name: Scorecard analysis
     runs-on: ubuntu-latest
+    if: ${{ !github.event.repository.private }}
     permissions:
       security-events: write
       id-token: write
