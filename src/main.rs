@@ -224,7 +224,10 @@ fn j_str_arr(obj: &BTreeMap<String, JVal>, k: &str) -> Vec<String> {
 }
 
 fn parse_tasks(raw: &str) -> Result<Vec<Task>, String> {
-    let mut p = Parser { b: raw.as_bytes(), i: 0 };
+    let mut p = Parser {
+        b: raw.as_bytes(),
+        i: 0,
+    };
     let root = p.parse_val()?;
     let arr = match root {
         JVal::Obj(m) => match m.get("tasks") {
@@ -326,7 +329,11 @@ fn build_units(tasks: &[Task]) -> Result<(Vec<Unit>, usize, Vec<Vec<usize>>), St
         let est_tokens: u64 = group_tasks.iter().map(|t| t.est_tokens).sum();
         let est_secs: f64 = group_tasks.iter().map(|t| t.est_secs).sum();
         let merged = group_tasks.len() > 1;
-        let id = group_tasks.iter().map(|t| t.id.as_str()).collect::<Vec<_>>().join("+");
+        let id = group_tasks
+            .iter()
+            .map(|t| t.id.as_str())
+            .collect::<Vec<_>>()
+            .join("+");
         units.push(Unit {
             id,
             tasks: group_tasks,
@@ -391,7 +398,13 @@ fn build_units(tasks: &[Task]) -> Result<(Vec<Unit>, usize, Vec<Vec<usize>>), St
     Ok((units, conflicts, waves))
 }
 
-fn simulate(tasks: &[Task], units: &[Unit], conflicts: usize, waves: &[Vec<usize>], runs: usize) -> (SimStats, SimStats, SimStats) {
+fn simulate(
+    tasks: &[Task],
+    units: &[Unit],
+    conflicts: usize,
+    waves: &[Vec<usize>],
+    runs: usize,
+) -> (SimStats, SimStats, SimStats) {
     const COLD_PREFIX: f64 = 3_000.0;
     let mut rng = Rng(0x5EED_2026_1207_CAFE);
 
@@ -435,7 +448,10 @@ fn simulate(tasks: &[Task], units: &[Unit], conflicts: usize, waves: &[Vec<usize
                 // Mode 1: Naive Unpartitioned Swarm (1 worker per task -> cold prefix x N + lock contention + MAST misalignment)
                 1 => {
                     let n_workers = tasks.len().max(1);
-                    let mast_p = (0.12 + 0.07 * (n_workers.saturating_sub(1) as f64) + 0.14 * (conflicts as f64)).min(0.85);
+                    let mast_p = (0.12
+                        + 0.07 * (n_workers.saturating_sub(1) as f64)
+                        + 0.14 * (conflicts as f64))
+                        .min(0.85);
                     let mut total_t = 0.0;
                     let mut max_s = 0.0f64;
                     let mut had_retry = false;
@@ -469,10 +485,13 @@ fn simulate(tasks: &[Task], units: &[Unit], conflicts: usize, waves: &[Vec<usize
                     for wave in waves {
                         let mut wave_max_s = 0.0f64;
                         let parallel_k = wave.len();
-                        let mast_p = (0.06 + 0.02 * (parallel_k.saturating_sub(1) as f64)).min(0.25);
+                        let mast_p =
+                            (0.06 + 0.02 * (parallel_k.saturating_sub(1) as f64)).min(0.25);
                         for &u_idx in wave {
                             let u = &units[u_idx];
-                            let retry = if u.paid_token_factor == 0.0 && u.provider.starts_with("local-rust") {
+                            let retry = if u.paid_token_factor == 0.0
+                                && u.provider.starts_with("local-rust")
+                            {
                                 false
                             } else {
                                 rng.uniform(0.0, 1.0) < mast_p
@@ -533,7 +552,9 @@ fn decide_verdict(single: &SimStats, dag: &SimStats) -> (&'static str, String) {
     } else {
         0.0
     };
-    if tok_saving_pct >= 10.0 || (time_saving_pct >= 20.0 && dag.paid_tokens_p90 <= single.paid_tokens_p90) {
+    if tok_saving_pct >= 10.0
+        || (time_saving_pct >= 20.0 && dag.paid_tokens_p90 <= single.paid_tokens_p90)
+    {
         (
             "MIZAN_DAG_WINS",
             format!("Saves {:.1}% paid tokens (p50) and {:.1}% wall-clock (p50) with 0 file-lock contention.", tok_saving_pct, time_saving_pct),
@@ -587,10 +608,14 @@ fn main() {
 
     let mut wave_json = String::from("[");
     for (wi, w) in waves.iter().enumerate() {
-        if wi > 0 { wave_json.push(','); }
+        if wi > 0 {
+            wave_json.push(',');
+        }
         wave_json.push('[');
         for (ui, &u_idx) in w.iter().enumerate() {
-            if ui > 0 { wave_json.push(','); }
+            if ui > 0 {
+                wave_json.push(',');
+            }
             let u = &units[u_idx];
             wave_json.push_str(&format!(
                 "{{\"unit\":\"{}\",\"provider\":\"{}\",\"merged_lock\":{},\"est_tokens\":{},\"est_secs\":{:.1}}}",
