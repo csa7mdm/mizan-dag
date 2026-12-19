@@ -288,7 +288,9 @@ fn pick_provider(tasks: &[Task]) -> (String, f64) {
     ("antigravity-flash".into(), 0.35)
 }
 
-fn build_units(tasks: &[Task]) -> Result<(Vec<Unit>, usize, Vec<Vec<usize>>), String> {
+type UnitGraph = (Vec<Unit>, usize, Vec<Vec<usize>>);
+
+fn build_units(tasks: &[Task]) -> Result<UnitGraph, String> {
     let n = tasks.len();
     let mut parent: Vec<usize> = (0..n).collect();
     fn find(p: &mut [usize], x: usize) -> usize {
