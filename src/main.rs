@@ -2,13 +2,14 @@
 //! Mizan DAG — Pure-Rust (0 external crates) Conflict-Free DAG Scheduler,
 //! File-Lock Contention Simulator & Brutally Honest Token Break-Even Gate.
 //!
-//! Empirical priors grounded in UC Berkeley MAST (2025-2026) & Mizan's 168.1h ledger:
+//! The schedule is computed. The token and time figures are a model: every price,
+//! retry rate and prefix size below is an assumption, not a measurement.
 //! - Cold-start prefix per spawned worker: ~3,000 tokens (Mizan slimmed prefix)
 //! - Naive swarm MAST misalignment retry penalty scales with parallel worker count & file collisions
 //! - Single-GPU constraint (RTX 2060 6GB): local Ollama jobs serialize (max 1 concurrent)
 //! - Honesty Gate: emits SINGLE_AGENT_WINS whenever orchestration fails to beat 1 strong agent.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet};
 use std::env;
 use std::fs::{self, OpenOptions};
 use std::io::Write;
@@ -31,7 +32,6 @@ struct Task {
 #[derive(Clone, Debug)]
 struct Unit {
     id: String,
-    tasks: Vec<Task>,
     provider: String,
     paid_token_factor: f64, // 0.0 for local-0-token / openai-free-mini / ollama-local; 0.35 for flash; 1.0 for frontier
     est_tokens: u64,
@@ -69,7 +69,8 @@ impl Rng {
     }
 }
 
-// Minimal strict JSON value parser (zero external crates)
+// Strict JSON parser (zero external crates). Anything malformed is an error, because
+// a guessed plan is worse than no plan.
 #[derive(Clone, Debug)]
 enum JVal {
     Str(String),
@@ -80,194 +81,375 @@ enum JVal {
     Null,
 }
 
+const MAX_DEPTH: usize = 64;
+
 struct Parser<'a> {
-    b: &'a [u8],
+    s: &'a str,
     i: usize,
 }
-impl<'a> Parser<'a> {
+impl Parser<'_> {
+    fn peek(&self) -> Option<u8> {
+        self.s.as_bytes().get(self.i).copied()
+    }
     fn skip(&mut self) {
-        while self.i < self.b.len() && self.b[self.i].is_ascii_whitespace() {
+        while matches!(self.peek(), Some(b' ' | b'\t' | b'\n' | b'\r')) {
             self.i += 1;
         }
     }
-    fn parse_val(&mut self) -> Result<JVal, String> {
+    fn eat(&mut self, c: u8) -> bool {
         self.skip();
-        if self.i >= self.b.len() {
-            return Err("unexpected EOF".into());
+        let hit = self.peek() == Some(c);
+        if hit {
+            self.i += 1;
         }
-        match self.b[self.i] {
-            b'"' => Ok(JVal::Str(self.parse_str()?)),
-            b'[' => {
-                self.i += 1;
-                let mut arr = Vec::new();
-                loop {
-                    self.skip();
-                    if self.i < self.b.len() && self.b[self.i] == b']' {
-                        self.i += 1;
-                        return Ok(JVal::Arr(arr));
-                    }
-                    arr.push(self.parse_val()?);
-                    self.skip();
-                    if self.i < self.b.len() && self.b[self.i] == b',' {
-                        self.i += 1;
-                    }
-                }
-            }
-            b'{' => {
-                self.i += 1;
-                let mut map = BTreeMap::new();
-                loop {
-                    self.skip();
-                    if self.i < self.b.len() && self.b[self.i] == b'}' {
-                        self.i += 1;
-                        return Ok(JVal::Obj(map));
-                    }
-                    let k = self.parse_str()?;
-                    self.skip();
-                    if self.i >= self.b.len() || self.b[self.i] != b':' {
-                        return Err("expected ':'".into());
-                    }
-                    self.i += 1;
-                    let v = self.parse_val()?;
-                    map.insert(k, v);
-                    self.skip();
-                    if self.i < self.b.len() && self.b[self.i] == b',' {
-                        self.i += 1;
-                    }
-                }
-            }
-            b't' => {
-                self.i += 4;
-                Ok(JVal::Bool(true))
-            }
-            b'f' => {
-                self.i += 5;
-                Ok(JVal::Bool(false))
-            }
-            b'n' => {
-                self.i += 4;
-                Ok(JVal::Null)
-            }
-            _ => {
-                let start = self.i;
-                while self.i < self.b.len()
-                    && (self.b[self.i].is_ascii_digit() || b".-+eE".contains(&self.b[self.i]))
-                {
-                    self.i += 1;
-                }
-                let s = std::str::from_utf8(&self.b[start..self.i]).map_err(|e| e.to_string())?;
-                Ok(JVal::Num(s.parse::<f64>().map_err(|e| e.to_string())?))
-            }
+        hit
+    }
+    fn expect(&mut self, c: u8) -> Result<(), String> {
+        if self.eat(c) {
+            Ok(())
+        } else {
+            Err(format!("expected '{}' at byte {}", c as char, self.i))
         }
     }
-    fn parse_str(&mut self) -> Result<String, String> {
+    fn parse_document(&mut self) -> Result<JVal, String> {
+        let v = self.parse_val(0)?;
         self.skip();
-        if self.i >= self.b.len() || self.b[self.i] != b'"' {
-            return Err("expected '\"'".into());
+        if self.i < self.s.len() {
+            return Err(format!("unexpected text after the JSON at byte {}", self.i));
+        }
+        Ok(v)
+    }
+    fn parse_val(&mut self, depth: usize) -> Result<JVal, String> {
+        if depth > MAX_DEPTH {
+            return Err(format!("nested deeper than {MAX_DEPTH} levels"));
+        }
+        self.skip();
+        match self.peek() {
+            None => Err("unexpected end of input".into()),
+            Some(b'"') => Ok(JVal::Str(self.parse_str()?)),
+            Some(b'[') => {
+                self.i += 1;
+                let mut arr = Vec::new();
+                if self.eat(b']') {
+                    return Ok(JVal::Arr(arr));
+                }
+                loop {
+                    arr.push(self.parse_val(depth + 1)?);
+                    if !self.eat(b',') {
+                        self.expect(b']')?;
+                        return Ok(JVal::Arr(arr));
+                    }
+                }
+            }
+            Some(b'{') => {
+                self.i += 1;
+                let mut map = BTreeMap::new();
+                if self.eat(b'}') {
+                    return Ok(JVal::Obj(map));
+                }
+                loop {
+                    self.skip();
+                    let k = self.parse_str()?;
+                    self.expect(b':')?;
+                    map.insert(k, self.parse_val(depth + 1)?);
+                    if !self.eat(b',') {
+                        self.expect(b'}')?;
+                        return Ok(JVal::Obj(map));
+                    }
+                }
+            }
+            Some(b't') => self.word("true", JVal::Bool(true)),
+            Some(b'f') => self.word("false", JVal::Bool(false)),
+            Some(b'n') => self.word("null", JVal::Null),
+            Some(_) => self.parse_num(),
+        }
+    }
+    fn word(&mut self, w: &str, v: JVal) -> Result<JVal, String> {
+        if self.s.as_bytes()[self.i..].starts_with(w.as_bytes()) {
+            self.i += w.len();
+            Ok(v)
+        } else {
+            Err(format!("unexpected value at byte {}", self.i))
+        }
+    }
+    fn digits(&mut self) -> usize {
+        let start = self.i;
+        while matches!(self.peek(), Some(b'0'..=b'9')) {
+            self.i += 1;
+        }
+        self.i - start
+    }
+    fn parse_num(&mut self) -> Result<JVal, String> {
+        let start = self.i;
+        let bad = format!("unexpected value at byte {start}");
+        if self.peek() == Some(b'-') {
+            self.i += 1;
+        }
+        let leading_zero = self.peek() == Some(b'0');
+        let n = self.digits();
+        if n == 0 || (leading_zero && n > 1) {
+            return Err(bad);
+        }
+        if self.peek() == Some(b'.') {
+            self.i += 1;
+            if self.digits() == 0 {
+                return Err(bad);
+            }
+        }
+        if matches!(self.peek(), Some(b'e' | b'E')) {
+            self.i += 1;
+            if matches!(self.peek(), Some(b'+' | b'-')) {
+                self.i += 1;
+            }
+            if self.digits() == 0 {
+                return Err(bad);
+            }
+        }
+        self.s[start..self.i]
+            .parse()
+            .map(JVal::Num)
+            .map_err(|_| bad)
+    }
+    fn hex4(&mut self) -> Result<u32, String> {
+        let h = self
+            .s
+            .as_bytes()
+            .get(self.i..self.i + 4)
+            .filter(|h| h.iter().all(u8::is_ascii_hexdigit))
+            .and_then(|h| std::str::from_utf8(h).ok())
+            .ok_or_else(|| format!("bad \\u escape at byte {}", self.i))?;
+        self.i += 4;
+        u32::from_str_radix(h, 16).map_err(|e| e.to_string())
+    }
+    fn parse_str(&mut self) -> Result<String, String> {
+        if self.peek() != Some(b'"') {
+            return Err(format!("expected a string at byte {}", self.i));
         }
         self.i += 1;
         let mut out = String::new();
-        while self.i < self.b.len() {
-            let c = self.b[self.i];
-            self.i += 1;
-            if c == b'"' {
-                return Ok(out);
-            }
-            if c == b'\\' && self.i < self.b.len() {
-                let esc = self.b[self.i];
-                self.i += 1;
-                match esc {
-                    b'n' => out.push('\n'),
-                    b'r' => out.push('\r'),
-                    b't' => out.push('\t'),
-                    b'\\' => out.push('\\'),
-                    b'"' => out.push('"'),
-                    other => out.push(other as char),
+        while let Some(c) = self.s[self.i..].chars().next() {
+            self.i += c.len_utf8();
+            match c {
+                '"' => return Ok(out),
+                '\\' => {
+                    let esc = self.peek().ok_or("unterminated string")?;
+                    self.i += 1;
+                    out.push(match esc {
+                        b'"' => '"',
+                        b'\\' => '\\',
+                        b'/' => '/',
+                        b'b' => '\u{8}',
+                        b'f' => '\u{c}',
+                        b'n' => '\n',
+                        b'r' => '\r',
+                        b't' => '\t',
+                        b'u' => {
+                            let mut u = self.hex4()?;
+                            if (0xD800..0xDC00).contains(&u)
+                                && self.s.as_bytes()[self.i..].starts_with(b"\\u")
+                            {
+                                self.i += 2;
+                                let low = self.hex4()?;
+                                if !(0xDC00..0xE000).contains(&low) {
+                                    return Err("bad surrogate pair in \\u escape".into());
+                                }
+                                u = 0x10000 + ((u - 0xD800) << 10) + (low - 0xDC00);
+                            }
+                            char::from_u32(u).ok_or("lone surrogate in \\u escape")?
+                        }
+                        _ => return Err(format!("bad escape at byte {}", self.i - 2)),
+                    });
                 }
-            } else {
-                out.push(c as char);
+                c if c < ' ' => return Err("raw control character in a string".into()),
+                c => out.push(c),
             }
         }
         Err("unterminated string".into())
     }
 }
 
-fn j_str(obj: &BTreeMap<String, JVal>, k: &str, d: &str) -> String {
-    match obj.get(k) {
-        Some(JVal::Str(s)) => s.clone(),
-        _ => d.to_string(),
+fn json_str(s: &str) -> String {
+    let mut out = String::from("\"");
+    for c in s.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if c < ' ' => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+type Fields = BTreeMap<String, JVal>;
+
+fn num(o: &Fields, id: &str, k: &str, default: f64) -> Result<f64, String> {
+    match o.get(k) {
+        None | Some(JVal::Null) => Ok(default),
+        Some(JVal::Num(n)) if (0.0..=1e12).contains(n) => Ok(*n),
+        _ => Err(format!("task '{id}': {k} must be a number from 0 to 1e12")),
     }
 }
-fn j_num(obj: &BTreeMap<String, JVal>, k: &str, d: f64) -> f64 {
-    match obj.get(k) {
-        Some(JVal::Num(n)) => *n,
-        _ => d,
+fn flag(o: &Fields, id: &str, k: &str) -> Result<bool, String> {
+    match o.get(k) {
+        None | Some(JVal::Null) => Ok(false),
+        Some(JVal::Bool(b)) => Ok(*b),
+        _ => Err(format!("task '{id}': {k} must be true or false")),
     }
 }
-fn j_bool(obj: &BTreeMap<String, JVal>, k: &str, d: bool) -> bool {
-    match obj.get(k) {
-        Some(JVal::Bool(b)) => *b,
-        _ => d,
-    }
-}
-fn j_str_arr(obj: &BTreeMap<String, JVal>, k: &str) -> Vec<String> {
-    match obj.get(k) {
+fn strings(o: &Fields, id: &str, k: &str) -> Result<Vec<String>, String> {
+    let bad = || format!("task '{id}': {k} must be a list of strings");
+    match o.get(k) {
+        None | Some(JVal::Null) => Ok(Vec::new()),
         Some(JVal::Arr(a)) => a
             .iter()
-            .filter_map(|v| match v {
-                JVal::Str(s) => Some(s.to_lowercase()),
-                _ => None,
+            .map(|v| match v {
+                JVal::Str(s) => Ok(s.clone()),
+                _ => Err(bad()),
             })
             .collect(),
-        _ => Vec::new(),
+        _ => Err(bad()),
     }
 }
 
+/// One spelling per file, so `src\A.cs` and `./src/a.cs` count as the same file.
+/// Case is ignored on every system: a false conflict costs time, a missed one costs work.
+/// It is text only: an absolute path does not match a relative one, and globs are not expanded.
+fn normalize_path(raw: &str) -> String {
+    let p = raw.trim().replace('\\', "/").to_lowercase();
+    let mut parts: Vec<&str> = Vec::new();
+    for part in p.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|l| *l != "..") => {
+                parts.pop();
+            }
+            _ => parts.push(part),
+        }
+    }
+    let root = if p.starts_with('/') { "/" } else { "" };
+    format!("{root}{}", parts.join("/"))
+}
+
 fn parse_tasks(raw: &str) -> Result<Vec<Task>, String> {
-    let mut p = Parser {
-        b: raw.as_bytes(),
-        i: 0,
-    };
-    let root = p.parse_val()?;
-    let arr = match root {
-        JVal::Obj(m) => match m.get("tasks") {
-            Some(JVal::Arr(a)) => a.clone(),
+    let raw = raw.strip_prefix('\u{feff}').unwrap_or(raw); // Windows editors add a BOM
+    let arr = match (Parser { s: raw, i: 0 }).parse_document()? {
+        JVal::Obj(mut m) => match m.remove("tasks") {
+            Some(JVal::Arr(a)) => a,
             _ => return Err("missing 'tasks' array".into()),
         },
         JVal::Arr(a) => a,
         _ => return Err("root must be object or array".into()),
     };
-    let mut tasks = Vec::new();
-    for item in arr {
-        if let JVal::Obj(o) = item {
-            tasks.push(Task {
-                id: j_str(&o, "id", "T"),
-                est_tokens: j_num(&o, "est_tokens", 12000.0) as u64,
-                est_secs: j_num(&o, "est_secs", 45.0),
-                read_files: j_str_arr(&o, "read_files"),
-                write_files: j_str_arr(&o, "write_files"),
-                depends_on: j_str_arr(&o, "depends_on"),
-                non_pii: j_bool(&o, "non_pii", false),
-                deterministic_local: j_bool(&o, "deterministic_local", false),
-                needs_frontier: j_bool(&o, "needs_frontier", false),
-                needs_local_gpu: j_bool(&o, "needs_local_gpu", false),
-            });
+    if arr.is_empty() {
+        return Err("no tasks to plan".into());
+    }
+    let mut tasks = Vec::with_capacity(arr.len());
+    let mut seen = BTreeSet::new();
+    for (n, item) in arr.iter().enumerate() {
+        let JVal::Obj(o) = item else {
+            return Err(format!("task {} is not an object", n + 1));
+        };
+        let id = match o.get("id") {
+            Some(JVal::Str(s)) if !s.trim().is_empty() => s.trim().to_string(),
+            _ => return Err(format!("task {} needs a text id", n + 1)),
+        };
+        if !seen.insert(id.to_lowercase()) {
+            return Err(format!("duplicate task id '{id}' (ids ignore case)"));
         }
+        let paths = |k| -> Result<Vec<String>, String> {
+            Ok(strings(o, &id, k)?
+                .iter()
+                .map(|p| normalize_path(p))
+                .collect())
+        };
+        tasks.push(Task {
+            est_tokens: num(o, &id, "est_tokens", 12000.0)? as u64,
+            est_secs: num(o, &id, "est_secs", 45.0)?,
+            read_files: paths("read_files")?,
+            write_files: paths("write_files")?,
+            depends_on: strings(o, &id, "depends_on")?
+                .iter()
+                .map(|d| d.trim().to_lowercase())
+                .collect(),
+            non_pii: flag(o, &id, "non_pii")?,
+            deterministic_local: flag(o, &id, "deterministic_local")?,
+            needs_frontier: flag(o, &id, "needs_frontier")?,
+            needs_local_gpu: flag(o, &id, "needs_local_gpu")?,
+            id,
+        });
     }
     Ok(tasks)
 }
 
-fn tasks_conflict(a: &Task, b: &Task) -> bool {
-    let wa: BTreeSet<&str> = a.write_files.iter().map(|s| s.as_str()).collect();
-    let wb: BTreeSet<&str> = b.write_files.iter().map(|s| s.as_str()).collect();
-    let ra: BTreeSet<&str> = a.read_files.iter().map(|s| s.as_str()).collect();
-    let rb: BTreeSet<&str> = b.read_files.iter().map(|s| s.as_str()).collect();
-    // Write-Write, Write-Read, Read-Write, or RTX 2060 6GB VRAM dual-GPU conflict
-    if !wa.is_disjoint(&wb) || !wa.is_disjoint(&rb) || !wb.is_disjoint(&ra) {
-        return true;
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Conflict {
+    None,
+    /// One reads what the other writes: they need an order, not one worker.
+    Order,
+    /// Both write one file, or both need the only GPU: one worker does both when it can.
+    Merge,
+}
+
+fn conflict(a: &Task, b: &Task) -> Conflict {
+    let share = |x: &[String], y: &[String]| x.iter().any(|f| y.contains(f));
+    if share(&a.write_files, &b.write_files) || (a.needs_local_gpu && b.needs_local_gpu) {
+        Conflict::Merge
+    } else if share(&a.write_files, &b.read_files) || share(&a.read_files, &b.write_files) {
+        Conflict::Order
+    } else {
+        Conflict::None
     }
-    if a.needs_local_gpu && b.needs_local_gpu {
-        return true;
+}
+
+/// Task indexes in dependency order. Ties keep the input order.
+fn dependency_order(tasks: &[Task]) -> Result<Vec<usize>, String> {
+    let index: BTreeMap<String, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.to_lowercase(), i))
+        .collect();
+    let mut waiting = vec![0usize; tasks.len()];
+    let mut next = vec![Vec::new(); tasks.len()];
+    for (i, t) in tasks.iter().enumerate() {
+        for d in t.depends_on.iter().collect::<BTreeSet<_>>() {
+            let &from = index
+                .get(d)
+                .ok_or_else(|| format!("task '{}' depends on unknown task '{d}'", t.id))?;
+            next[from].push(i);
+            waiting[i] += 1;
+        }
+    }
+    let mut ready: BTreeSet<usize> = (0..tasks.len()).filter(|&i| waiting[i] == 0).collect();
+    let mut order = Vec::with_capacity(tasks.len());
+    while let Some(i) = ready.pop_first() {
+        order.push(i);
+        for &j in &next[i] {
+            waiting[j] -= 1;
+            if waiting[j] == 0 {
+                ready.insert(j);
+            }
+        }
+    }
+    if order.len() < tasks.len() {
+        return Err("Dependency cycle detected in task graph (fail-closed)".into());
+    }
+    Ok(order)
+}
+
+/// True when `to` can be reached from `from` through at least one other group.
+/// Merging two such groups would create a cycle.
+fn detour(next: &[BTreeSet<usize>], from: usize, to: usize) -> bool {
+    let mut seen = vec![false; next.len()];
+    let mut stack: Vec<usize> = next[from].iter().copied().filter(|&g| g != to).collect();
+    while let Some(g) = stack.pop() {
+        if g == to {
+            return true;
+        }
+        if !std::mem::replace(&mut seen[g], true) {
+            stack.extend(next[g].iter().copied());
+        }
     }
     false
 }
@@ -290,114 +472,126 @@ fn pick_provider(tasks: &[Task]) -> (String, f64) {
 
 type UnitGraph = (Vec<Unit>, usize, Vec<Vec<usize>>);
 
-fn build_units(tasks: &[Task]) -> Result<UnitGraph, String> {
+/// Every conflict ends in one of two ways: the tasks share a worker, or they get an order.
+/// Edges always point forward in dependency order and a merge that would close a loop is
+/// skipped, so a plan with valid dependencies always gets a schedule.
+fn build_units(input: &[Task]) -> Result<UnitGraph, String> {
+    let order = dependency_order(input)?;
+    let tasks: Vec<&Task> = order.iter().map(|&i| &input[i]).collect();
     let n = tasks.len();
-    let mut parent: Vec<usize> = (0..n).collect();
-    fn find(p: &mut [usize], x: usize) -> usize {
-        if p[x] != x {
-            p[x] = find(p, p[x]);
+    let index: BTreeMap<String, usize> = tasks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (t.id.to_lowercase(), i))
+        .collect();
+
+    let mut next: Vec<BTreeSet<usize>> = vec![BTreeSet::new(); n];
+    for (i, t) in tasks.iter().enumerate() {
+        for d in &t.depends_on {
+            next[index[d]].insert(i);
         }
-        p[x]
     }
     let mut conflicts = 0usize;
+    let mut mergeable = Vec::new();
     for i in 0..n {
         for j in (i + 1)..n {
-            if tasks_conflict(&tasks[i], &tasks[j]) {
-                conflicts += 1;
-                let ri = find(&mut parent, i);
-                let rj = find(&mut parent, j);
-                if ri != rj {
-                    parent[rj] = ri;
-                }
+            let c = conflict(tasks[i], tasks[j]);
+            if c == Conflict::None {
+                continue;
+            }
+            conflicts += 1;
+            next[i].insert(j);
+            if c == Conflict::Merge {
+                mergeable.push((i, j));
             }
         }
     }
 
-    let mut groups: BTreeMap<usize, Vec<usize>> = BTreeMap::new();
-    for i in 0..n {
-        let r = find(&mut parent, i);
-        groups.entry(r).or_default().push(i);
+    // group[i] is the first task of i's group; `next` is kept between groups.
+    let mut group: Vec<usize> = (0..n).collect();
+    // ponytail: rescans the graph per merge, ~6 s for 1,000 tasks on one file. Index it if plans get that big.
+    for (i, j) in mergeable {
+        let (a, b) = (group[i].min(group[j]), group[i].max(group[j]));
+        if a == b || detour(&next, a, b) || detour(&next, b, a) {
+            continue;
+        }
+        let moved = std::mem::take(&mut next[b]);
+        next[a].extend(moved);
+        for set in next.iter_mut() {
+            if set.remove(&b) {
+                set.insert(a);
+            }
+        }
+        next[a].remove(&a);
+        for g in group.iter_mut().filter(|g| **g == b) {
+            *g = a;
+        }
     }
 
-    let mut task_to_unit: BTreeMap<String, usize> = BTreeMap::new();
+    let mut members: BTreeMap<usize, Vec<Task>> = BTreeMap::new();
+    for (i, t) in tasks.iter().enumerate() {
+        members.entry(group[i]).or_default().push((*t).clone());
+    }
+    let unit_of: BTreeMap<usize, usize> =
+        members.keys().enumerate().map(|(u, &g)| (g, u)).collect();
     let mut units: Vec<Unit> = Vec::new();
-    for (u_idx, (_root, idxs)) in groups.into_iter().enumerate() {
-        let mut group_tasks = Vec::new();
-        for &i in &idxs {
-            task_to_unit.insert(tasks[i].id.to_lowercase(), u_idx);
-            group_tasks.push(tasks[i].clone());
-        }
+    for group_tasks in members.into_values() {
         let (provider, factor) = pick_provider(&group_tasks);
-        let est_tokens: u64 = group_tasks.iter().map(|t| t.est_tokens).sum();
-        let est_secs: f64 = group_tasks.iter().map(|t| t.est_secs).sum();
-        let merged = group_tasks.len() > 1;
-        let id = group_tasks
-            .iter()
-            .map(|t| t.id.as_str())
-            .collect::<Vec<_>>()
-            .join("+");
         units.push(Unit {
-            id,
-            tasks: group_tasks,
+            id: group_tasks
+                .iter()
+                .map(|t| t.id.as_str())
+                .collect::<Vec<_>>()
+                .join("+"),
             provider,
             paid_token_factor: factor,
-            est_tokens,
-            est_secs,
-            merged_due_to_lock: merged,
+            est_tokens: group_tasks.iter().map(|t| t.est_tokens).sum(),
+            est_secs: group_tasks.iter().map(|t| t.est_secs).sum(),
+            merged_due_to_lock: group_tasks.len() > 1,
             depends_on_units: BTreeSet::new(),
         });
     }
-
-    // Wire inter-unit dependencies
-    let mut indeg = vec![0usize; units.len()];
-    let mut adj: Vec<Vec<usize>> = vec![Vec::new(); units.len()];
-    for u_idx in 0..units.len() {
-        let mut deps = BTreeSet::new();
-        for t in &units[u_idx].tasks {
-            for dep in &t.depends_on {
-                if let Some(&d_unit) = task_to_unit.get(dep) {
-                    if d_unit != u_idx {
-                        deps.insert(d_unit);
-                    }
-                }
-            }
-        }
-        for &d in &deps {
-            adj[d].push(u_idx);
-            indeg[u_idx] += 1;
-        }
-        units[u_idx].depends_on_units = deps;
-    }
-
-    // Kahn's topological wave scheduling
-    let mut q = VecDeque::new();
-    for (i, &d) in indeg.iter().enumerate() {
-        if d == 0 {
-            q.push_back(i);
+    for (g, &u) in &unit_of {
+        for to in &next[*g] {
+            units[unit_of[to]].depends_on_units.insert(u);
         }
     }
+
+    // Waves: a unit runs in the first wave after everything it waits for.
+    let mut done = vec![false; units.len()];
     let mut waves: Vec<Vec<usize>> = Vec::new();
-    let mut visited = 0usize;
-    while !q.is_empty() {
-        let wave_len = q.len();
-        let mut wave = Vec::with_capacity(wave_len);
-        for _ in 0..wave_len {
-            let u = q.pop_front().unwrap();
-            wave.push(u);
-            visited += 1;
-            for &nxt in &adj[u] {
-                indeg[nxt] -= 1;
-                if indeg[nxt] == 0 {
-                    q.push_back(nxt);
-                }
-            }
+    while done.contains(&false) {
+        let wave: Vec<usize> = (0..units.len())
+            .filter(|&u| !done[u] && units[u].depends_on_units.iter().all(|&d| done[d]))
+            .collect();
+        if wave.is_empty() {
+            return Err("internal error: units form a cycle".into());
+        }
+        for &u in &wave {
+            done[u] = true;
         }
         waves.push(wave);
     }
-    if visited != units.len() {
-        return Err("Dependency cycle detected in task graph (fail-closed)".into());
-    }
     Ok((units, conflicts, waves))
+}
+
+/// Estimated wall time run wave by wave, and with each unit started once its own
+/// dependencies finish. Both assume enough workers.
+fn schedule_secs(units: &[Unit], waves: &[Vec<usize>]) -> (f64, f64) {
+    let mut finish = vec![0.0f64; units.len()];
+    let mut by_wave = 0.0;
+    for wave in waves {
+        for &u in wave {
+            let start = units[u]
+                .depends_on_units
+                .iter()
+                .map(|&d| finish[d])
+                .fold(0.0, f64::max);
+            finish[u] = start + units[u].est_secs;
+        }
+        by_wave += wave.iter().map(|&u| units[u].est_secs).fold(0.0, f64::max);
+    }
+    (by_wave, finish.into_iter().fold(0.0, f64::max))
 }
 
 fn simulate(
@@ -559,12 +753,12 @@ fn decide_verdict(single: &SimStats, dag: &SimStats) -> (&'static str, String) {
     {
         (
             "MIZAN_DAG_WINS",
-            format!("Saves {:.1}% paid tokens (p50) and {:.1}% wall-clock (p50) with 0 file-lock contention.", tok_saving_pct, time_saving_pct),
+            format!("Modelled estimate: {:.1}% fewer paid tokens (p50) and {:.1}% less wall-clock (p50) than one frontier agent. No two units in a wave touch the same file.", tok_saving_pct, time_saving_pct),
         )
     } else {
         (
             "SINGLE_AGENT_WINS",
-            format!("Honesty Gate: DAG only shifts tokens {:.1}% / time {:.1}% — orchestration adds overhead without real gain. Run directly in 1 strong agent!", tok_saving_pct, time_saving_pct),
+            format!("Honesty Gate (modelled estimate): DAG only shifts tokens {:.1}% / time {:.1}%. Orchestration adds overhead without real gain. Run directly in 1 strong agent!", tok_saving_pct, time_saving_pct),
         )
     }
 }
@@ -579,16 +773,22 @@ fn main() {
     let input_path = &args[1];
     let mut runs = 5000usize;
     let mut log_path: Option<String> = None;
-    let mut i = 2;
-    while i < args.len() {
-        if args[i] == "--runs" && i + 1 < args.len() {
-            runs = args[i + 1].parse().unwrap_or(5000);
-            i += 2;
-        } else if args[i] == "--log" && i + 1 < args.len() {
-            log_path = Some(args[i + 1].clone());
-            i += 2;
-        } else {
-            i += 1;
+    let usage = |msg: String| -> ! {
+        eprintln!("{msg}\nUsage: mizan-dag <tasks.json> [--runs 5000] [--log <telemetry.jsonl>]");
+        std::process::exit(2);
+    };
+    let mut rest = args[2..].iter();
+    while let Some(a) = rest.next() {
+        match a.as_str() {
+            "--runs" => match rest.next().and_then(|v| v.parse().ok()) {
+                Some(n) if (1..=10_000_000).contains(&n) => runs = n,
+                _ => usage("--runs needs a whole number from 1 to 10000000".into()),
+            },
+            "--log" => match rest.next() {
+                Some(v) => log_path = Some(v.clone()),
+                None => usage("--log needs a file path".into()),
+            },
+            other => usage(format!("unknown argument {other}")),
         }
     }
 
@@ -619,18 +819,25 @@ fn main() {
                 wave_json.push(',');
             }
             let u = &units[u_idx];
+            let after = u
+                .depends_on_units
+                .iter()
+                .map(|&d| json_str(&units[d].id))
+                .collect::<Vec<_>>()
+                .join(",");
             wave_json.push_str(&format!(
-                "{{\"unit\":\"{}\",\"provider\":\"{}\",\"merged_lock\":{},\"est_tokens\":{},\"est_secs\":{:.1}}}",
-                u.id, u.provider, u.merged_due_to_lock, u.est_tokens, u.est_secs
+                "{{\"unit\":{},\"provider\":\"{}\",\"merged_lock\":{},\"est_tokens\":{},\"est_secs\":{:.1},\"after\":[{}]}}",
+                json_str(&u.id), u.provider, u.merged_due_to_lock, u.est_tokens, u.est_secs, after
             ));
         }
         wave_json.push(']');
     }
     wave_json.push(']');
 
+    let (by_wave, when_ready) = schedule_secs(&units, &waves);
     let out_json = format!(
-        "{{\n  \"engine\": \"mizan-dag (Pure Rust, 0 crates)\",\n  \"runtime_ms\": {:.2},\n  \"monte_carlo_runs\": {},\n  \"tasks_in\": {},\n  \"conflict_edges_merged\": {},\n  \"execution_units\": {},\n  \"verdict\": \"{}\",\n  \"reason\": \"{}\",\n  \"waves\": {},\n  \"strategies\": {{\n    \"single_frontier\": {{\"paid_tok_p10\":{},\"paid_tok_p50\":{},\"paid_tok_p90\":{},\"wall_s_p10\":{:.1},\"wall_s_p50\":{:.1},\"wall_s_p90\":{:.1},\"lock_wait_s\":{:.1},\"retry_pct\":{:.1}}},\n    \"naive_swarm\": {{\"paid_tok_p10\":{},\"paid_tok_p50\":{},\"paid_tok_p90\":{},\"wall_s_p10\":{:.1},\"wall_s_p50\":{:.1},\"wall_s_p90\":{:.1},\"lock_wait_s\":{:.1},\"retry_pct\":{:.1}}},\n    \"mizan_dag\": {{\"paid_tok_p10\":{},\"paid_tok_p50\":{},\"paid_tok_p90\":{},\"wall_s_p10\":{:.1},\"wall_s_p50\":{:.1},\"wall_s_p90\":{:.1},\"lock_wait_s\":{:.1},\"retry_pct\":{:.1}}}\n  }}\n}}",
-        elapsed_ms, runs, tasks.len(), conflicts, units.len(), verdict, reason, wave_json,
+        "{{\n  \"engine\": \"mizan-dag (Pure Rust, 0 crates)\",\n  \"runtime_ms\": {:.2},\n  \"monte_carlo_runs\": {},\n  \"tasks_in\": {},\n  \"conflict_edges_merged\": {},\n  \"execution_units\": {},\n  \"verdict\": \"{}\",\n  \"reason\": {},\n  \"savings_basis\": \"modelled, not measured: prices and retry rates are fixed assumptions\",\n  \"wave_count\": {},\n  \"schedule\": {{\"by_wave_s\": {:.1}, \"start_when_ready_s\": {:.1}}},\n  \"waves\": {},\n  \"strategies\": {{\n    \"single_frontier\": {{\"paid_tok_p10\":{},\"paid_tok_p50\":{},\"paid_tok_p90\":{},\"wall_s_p10\":{:.1},\"wall_s_p50\":{:.1},\"wall_s_p90\":{:.1},\"lock_wait_s\":{:.1},\"retry_pct\":{:.1}}},\n    \"naive_swarm\": {{\"paid_tok_p10\":{},\"paid_tok_p50\":{},\"paid_tok_p90\":{},\"wall_s_p10\":{:.1},\"wall_s_p50\":{:.1},\"wall_s_p90\":{:.1},\"lock_wait_s\":{:.1},\"retry_pct\":{:.1}}},\n    \"mizan_dag\": {{\"paid_tok_p10\":{},\"paid_tok_p50\":{},\"paid_tok_p90\":{},\"wall_s_p10\":{:.1},\"wall_s_p50\":{:.1},\"wall_s_p90\":{:.1},\"lock_wait_s\":{:.1},\"retry_pct\":{:.1}}}\n  }}\n}}",
+        elapsed_ms, runs, tasks.len(), conflicts, units.len(), verdict, json_str(&reason), waves.len(), by_wave, when_ready, wave_json,
         single.paid_tokens_p10, single.paid_tokens_p50, single.paid_tokens_p90, single.wall_s_p10, single.wall_s_p50, single.wall_s_p90, single.lock_wait_s_mean, single.retry_rate_pct,
         naive.paid_tokens_p10, naive.paid_tokens_p50, naive.paid_tokens_p90, naive.wall_s_p10, naive.wall_s_p50, naive.wall_s_p90, naive.lock_wait_s_mean, naive.retry_rate_pct,
         dag.paid_tokens_p10, dag.paid_tokens_p50, dag.paid_tokens_p90, dag.wall_s_p10, dag.wall_s_p50, dag.wall_s_p90, dag.lock_wait_s_mean, dag.retry_rate_pct,
@@ -638,15 +845,20 @@ fn main() {
     println!("{}", out_json);
 
     if let Some(lp) = log_path {
+        let line = format!(
+            "{{\"tasks\":{},\"conflicts\":{},\"units\":{},\"verdict\":\"{}\",\"single_p50_tok\":{},\"dag_p50_tok\":{},\"single_p50_s\":{:.1},\"dag_p50_s\":{:.1},\"runtime_ms\":{:.2}}}\n",
+            tasks.len(), conflicts, units.len(), verdict, single.paid_tokens_p50, dag.paid_tokens_p50, single.wall_s_p50, dag.wall_s_p50, elapsed_ms
+        );
         if let Some(parent) = std::path::Path::new(&lp).parent() {
             let _ = fs::create_dir_all(parent);
         }
-        if let Ok(mut f) = OpenOptions::new().create(true).append(true).open(&lp) {
-            let line = format!(
-                "{{\"tasks\":{},\"conflicts\":{},\"units\":{},\"verdict\":\"{}\",\"single_p50_tok\":{},\"dag_p50_tok\":{},\"single_p50_s\":{:.1},\"dag_p50_s\":{:.1},\"runtime_ms\":{:.2}}}\n",
-                tasks.len(), conflicts, units.len(), verdict, single.paid_tokens_p50, dag.paid_tokens_p50, single.wall_s_p50, dag.wall_s_p50, elapsed_ms
-            );
-            let _ = f.write_all(line.as_bytes());
+        let wrote = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&lp)
+            .and_then(|mut f| f.write_all(line.as_bytes()));
+        if let Err(e) = wrote {
+            eprintln!("Warning: could not write the log {lp}: {e}");
         }
     }
 }

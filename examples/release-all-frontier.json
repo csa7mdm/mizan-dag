@@ -1,0 +1,9 @@
+{"tasks": [
+  {"id": "schema", "est_tokens": 14000, "est_secs": 120, "write_files": ["db/schema.sql"], "needs_frontier": true},
+  {"id": "api", "est_tokens": 22000, "est_secs": 240, "read_files": ["db/schema.sql"], "write_files": ["src/api.ts"], "depends_on": ["schema"], "needs_frontier": true},
+  {"id": "worker", "est_tokens": 18000, "est_secs": 200, "read_files": ["db/schema.sql"], "write_files": ["src/worker.ts"], "depends_on": ["schema"], "needs_frontier": true},
+  {"id": "api-tests", "est_tokens": 9000, "est_secs": 90, "read_files": ["src/api.ts"], "write_files": ["test/api.test.ts"], "depends_on": ["api"], "needs_frontier": true},
+  {"id": "rate-limit", "est_tokens": 8000, "est_secs": 80, "write_files": ["src/api.ts"], "depends_on": ["api"], "needs_frontier": true},
+  {"id": "changelog", "est_tokens": 3000, "est_secs": 30, "write_files": ["CHANGELOG.md"], "needs_frontier": true},
+  {"id": "lint", "est_tokens": 0, "est_secs": 15, "depends_on": ["rate-limit", "worker"], "deterministic_local": true}
+]}
