@@ -3,7 +3,7 @@ name = "mizan-dag"
 version = "0.1.0"
 edition = "2021"
 license = "Apache-2.0"
-description = "Zero-dependency Rust conflict-free DAG scheduler, file-lock contention simulator, and token break-even honesty gate"
+description = "Zero-dependency Rust scheduler for parallel coding agents: no two agents on the same file, with a modelled token break-even check"
 
 [dependencies]
 
