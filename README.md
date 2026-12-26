@@ -5,6 +5,7 @@
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
 [![Rust](https://img.shields.io/badge/Rust-0%20crates-orange.svg)](Cargo.toml)
 [![Unsafe Code](https://img.shields.io/badge/unsafe__code-forbid-brightgreen.svg)](src/main.rs)
+[![GitHub Stars](https://img.shields.io/github/stars/csa7mdm/mizan-dag?style=social)](https://github.com/csa7mdm/mizan-dag/stargazers)
 
 ## Quick Start
 ```bash
@@ -40,3 +41,11 @@ Paths are compared as text: `src\a.cs` and `./src/a.cs` match, but an absolute p
 Windows 11, 25,000 simulated runs, best of 5: `22 ms` for 10 tasks, `60 ms` for 40, `273 ms` for 200. A plan where 1,000 tasks all write one file takes about 6 seconds.
 
 > Part of the **Maqam & Mizan** ecosystem ([mizan](https://github.com/csa7mdm/mizan) · [a2a-gateway](https://github.com/csa7mdm/a2a-gateway) · [langextract-core](https://github.com/csa7mdm/langextract-core) · [maqam-proof](https://github.com/csa7mdm/maqam-proof)).
+
+## Related Projects
+
+Part of the Mizan local-first multi-agent ecosystem by [csa7mdm](https://github.com/csa7mdm):
+
+- [mizan](https://github.com/csa7mdm/mizan): Local-first multi-agent coding control plane
+- [a2a-gateway](https://github.com/csa7mdm/a2a-gateway): Rust A2A v1.0 and MCP 2.0 edge gateway
+- [subagent-gate](https://github.com/csa7mdm/subagent-gate): Deterministic subagent policy & verification gate
