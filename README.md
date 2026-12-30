@@ -14,6 +14,19 @@ cargo build --release --locked
 cargo test --locked
 ```
 
+## The whole idea, at a door
+
+[![Two men at a doorway, each insisting the other goes in first, while a crowd builds up behind them](docs/after-you.gif)](https://youtu.be/SAyViNAaRmI)
+
+Everyone is polite, everyone waits, and nobody eats. Coding agents get stuck the same way when each one waits for the other, and they overwrite each other when they all rush the same file.
+
+```bash
+./target/release/mizan-dag examples/after-you-stuck.json   # each waits for the other: refused before you spend a token
+./target/release/mizan-dag examples/after-you.json         # one door, three people: one queue
+```
+
+<sub>Click for the full 27-second story. Animation made with AI.</sub>
+
 ## What is computed and what is modelled
 
 **Computed from your plan:** the waves, what each unit waits for (`after`), and the schedule length, both wave by wave and with each unit started as soon as it can.
