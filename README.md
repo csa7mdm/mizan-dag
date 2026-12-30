@@ -16,7 +16,7 @@ cargo test --locked
 
 ## The whole idea, at a door
 
-![Two men at a doorway, each insisting the other goes in first, while a crowd builds up behind them](docs/after-you.gif)
+[![Two men at a doorway, each insisting the other goes in first, while a crowd builds up behind them](docs/after-you.gif)](https://youtu.be/SAyViNAaRmI)
 
 Everyone is polite, everyone waits, and nobody eats. Coding agents get stuck the same way when each one waits for the other, and they overwrite each other when they all rush the same file.
 
@@ -25,7 +25,7 @@ Everyone is polite, everyone waits, and nobody eats. Coding agents get stuck the
 ./target/release/mizan-dag examples/after-you.json         # one door, three people: one queue
 ```
 
-<sub>Animation made with AI.</sub>
+<sub>Click for the full 27-second story. Animation made with AI.</sub>
 
 ## What is computed and what is modelled
 
