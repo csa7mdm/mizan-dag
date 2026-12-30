@@ -180,3 +180,14 @@ fn savings_are_labelled_as_a_model() {
         "{out}"
     );
 }
+
+#[test]
+fn the_door_examples_in_the_readme_do_what_it_says() {
+    rejected(
+        include_str!("../examples/after-you-stuck.json"),
+        &[],
+        "cycle",
+    );
+    let out = ok(include_str!("../examples/after-you.json"));
+    assert!(out.contains("\"execution_units\": 1"), "{out}");
+}
